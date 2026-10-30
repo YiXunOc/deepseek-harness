@@ -2,8 +2,10 @@
 
 import { spawn, type ChildProcess } from 'node:child_process'
 import { join } from 'node:path'
+import { z } from 'zod'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { desktopNodeEnvironment } from './node-environment.ts'
+import { parsePluginOperationRecord, type PluginOperationRecord, type PluginOperationRunId } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
 
 interface ReadyEvent {
   readonly type: 'ready'
@@ -23,7 +25,10 @@ interface PlatformSessionEvent {
   readonly session: PlatformSession | null
 }
 
-type DesktopHostEvent = ReadyEvent | FatalEvent | PlatformSessionEvent | { readonly type: 'shutdown-complete' } | {
+type DesktopHostEvent = ReadyEvent | FatalEvent | PlatformSessionEvent | {
+  readonly type: 'starting'
+  readonly runId: PluginOperationRunId
+} | { readonly type: 'shutdown-complete' } | {
   readonly type: 'file-drag-resource'
   readonly requestId: number
   readonly resource: { readonly path: string; readonly sha256: string; readonly size: number } | null
@@ -57,11 +62,14 @@ export const QUIT_INSPECTION_DEADLINE_MS = 2_000
 export const HOST_STARTUP_TIMEOUT_MS = 120_000
 
 const MAX_HOST_DIAGNOSTIC_CHARS = 64 * 1024
+const runIdSchema = z.uuid()
 
 function isDesktopHostEvent(message: unknown): message is DesktopHostEvent {
   if (typeof message !== 'object' || message === null || !('type' in message)) return false
   const candidate = message as Record<string, unknown>
   switch (candidate.type) {
+    case 'starting':
+      return runIdSchema.safeParse(candidate.runId).success
     case 'shutdown-complete':
       return true
     case 'ready':
@@ -151,6 +159,7 @@ export class DesktopHostFatalError extends Error {
 
 /** One Web backend running under the Electron executable in Node mode. */
 export class DesktopHostProcess {
+  private runId: PluginOperationRunId | undefined
   private child: ChildProcess | undefined
   private readyResolve!: (ready: DesktopHostReady) => void
   private readyReject!: (error: Error) => void
@@ -165,6 +174,8 @@ export class DesktopHostProcess {
   private shutdownCompleted = false
   private nextControlId = 1
   private startupTimer: ReturnType<typeof setTimeout> | undefined
+  private readonly onPluginOperation: ((record: PluginOperationRecord) => void) | undefined
+  private readonly startupTimeoutMs: number | undefined
   private readonly controlRequests = new Map<number, {
     resolve: (response: DesktopHostControlResponse) => void
     reject: (error: Error) => void
@@ -181,7 +192,33 @@ export class DesktopHostProcess {
    *   `office-skills` resources fail Host startup.
    * @param packageManager - Bundled pnpm entry and Node launcher directory, scoped to package operations.
    * @param onPlatformSession - Private credential updates for embedded Platform views.
+   * @param onPluginOperation - Optional diagnostic sink; malformed records are ignored without failing the Host.
    */
+  constructor(
+    node: string,
+    runtimeDir: string,
+    projectDir: string,
+    inspectPort?: number,
+    environment?: NodeJS.ProcessEnv,
+    onFailure?: (error: Error) => void,
+    primaryRuntime?: string,
+    packageManager?: { readonly pnpm: string; readonly nodeBin: string },
+    onPlatformSession?: (session: PlatformSession | null) => void,
+    startupTimeoutMs?: number,
+  )
+  constructor(
+    node: string,
+    runtimeDir: string,
+    projectDir: string,
+    inspectPort?: number,
+    environment?: NodeJS.ProcessEnv,
+    onFailure?: (error: Error) => void,
+    primaryRuntime?: string,
+    packageManager?: { readonly pnpm: string; readonly nodeBin: string },
+    onPlatformSession?: (session: PlatformSession | null) => void,
+    onPluginOperation?: (record: PluginOperationRecord) => void,
+    startupTimeoutMs?: number,
+  )
   constructor(
     private readonly node: string,
     private readonly runtimeDir: string,
@@ -193,8 +230,13 @@ export class DesktopHostProcess {
     private readonly packageManager?: { readonly pnpm: string; readonly nodeBin: string },
 
     private readonly onPlatformSession?: (session: PlatformSession | null) => void,
-    private readonly startupTimeoutMs?: number,
-  ) {}
+    onPluginOperationOrStartupTimeout?: ((record: PluginOperationRecord) => void) | number,
+    startupTimeoutMs?: number,
+  ) {
+    this.onPluginOperation = typeof onPluginOperationOrStartupTimeout === 'function' ? onPluginOperationOrStartupTimeout : undefined
+    this.startupTimeoutMs = typeof onPluginOperationOrStartupTimeout === 'number'
+      ? onPluginOperationOrStartupTimeout : startupTimeoutMs
+  }
 
   /**
    * Start this child once and await its Web application URL.
@@ -221,6 +263,17 @@ export class DesktopHostProcess {
     child.stderr?.on('data', (chunk: string) => { this.stderr = (this.stderr + chunk).slice(-MAX_HOST_DIAGNOSTIC_CHARS) })
     child.stdout?.pipe(process.stdout)
     child.on('message', (message: unknown) => {
+      if (typeof message === 'object' && message !== null && 'type' in message && message.type === 'plugin-operation') {
+        const record = 'record' in message ? parsePluginOperationRecord(message.record) : undefined
+        if (record !== undefined && record.runId === this.runId) {
+          try { this.onPluginOperation?.(record) }
+          catch (_error) {
+            // Diagnostic persistence cannot invalidate the Host's business IPC channel.
+            console.error('desktop plugin operation diagnostic sink failed')
+          }
+        }
+        return
+      }
       if (!isDesktopHostEvent(message)) {
         this.fail(new Error('dsh desktop host sent an invalid IPC event'))
         child.kill('SIGTERM')
@@ -230,6 +283,7 @@ export class DesktopHostProcess {
         this.clearStartupTimer()
         this.readyResolve({ url: message.url, injections: message.injections })
       }
+      else if (message.type === 'starting') this.runId = message.runId
       else if (message.type === 'platform-session') this.onPlatformSession?.(message.session)
       else if (message.type === 'shutdown-complete') {
         if (this.stopping) this.shutdownCompleted = true
@@ -364,6 +418,7 @@ export class DesktopHostProcess {
 
   private fail(error: Error): void {
     this.clearStartupTimer()
+    if (this.runId !== undefined) Object.assign(error, { hostRunId: this.runId })
     this.onPlatformSession?.(null)
     this.readyReject(error)
     for (const request of this.controlRequests.values()) request.reject(error)
