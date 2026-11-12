@@ -2885,14 +2885,14 @@ describe('per-program execution controls', () => {
       runtime.behavior = async (request) => {
         try {
           await request.bindings[0]!.functions.write!({ file_path: 'test.txt', sandbox_permissions: 'read-only', justification: 'why' })
-          return { logs: [], value: 'unexpected success' }
+          return printed('unexpected success')
         } catch (error) {
-          return { logs: [], value: String(error) }
+          return printed(String(error))
         }
       }
       const nestedResult = await execute({})
       expect(nestedResult.isError).toBe(false)
-      expect(JSON.stringify(nestedResult.value)).toContain('approval policy is never')
+      expect(nestedResult.content).toEqual([{ type: 'text', text: expect.stringContaining('approval policy is never') as string }])
       expect(nestedRuns).toBe(0)
       expect(askCalls).toBe(0)
       expect(session.snapshotEvents().filter(event => event.type === 'approval/asked')).toHaveLength(0)
