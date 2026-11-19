@@ -1,25 +1,17 @@
 /** PTC execution plugin for the mounting Agent, preset, or deployment scope. @module */
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
-import type { AssembleContext } from '@deepseek-ai/dsh-system-prompt'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import type { PtcProgramFormat } from '@deepseek-ai/dsh-ptc-runtime'
 import { RUN_CODE_NAME, ToolNotFoundError, projectToolSchema } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition, ToolExecutor, ToolModelInput, ToolPromptSection, ToolBatchInput, ToolBatchResult } from '@deepseek-ai/dsh-tools'
 import { ToolExecutionPipeline, executeToolBatch, toolErrorMessage } from '@deepseek-ai/dsh-tools/pipeline'
-import { createRunCodeTransport, requirePtcRuntime, type PtcSdkLanguage } from './ptc.ts'
-import { renderToolsSdk, type ToolSdkSchema } from './ts-types.ts'
-import { renderToolsSdkPy } from './py-types.ts'
+import { createRunCodeTransport, requirePtcRuntime } from './ptc.ts'
+import { renderToolsSdk } from './ts-types.ts'
 import { Config } from './config.ts'
 import { PtcCalls } from './ptc-calls.ts'
 import { CodeResetFailedError } from './errors.ts'
 
 const PTC_ONLY_INSTRUCTION = `\`${RUN_CODE_NAME}\` is the only tool you can call directly — a tool call naming any other tool fails. Reach every tool the SDK declares below from inside the program.`
-
-const SDK_RENDERERS = {
-  typescript: renderToolsSdk,
-  python: renderToolsSdkPy,
-} satisfies Record<PtcSdkLanguage, (schemas: readonly ToolSdkSchema[], programFormat: PtcProgramFormat) => string>
 
 /** Runs programs whose nested tool calls use the shared guarded invocation pipeline. */
 export class PtcExecutor implements ToolExecutor {
@@ -35,7 +27,7 @@ export class PtcExecutor implements ToolExecutor {
     const tools = ctx.tools
     this.sections = [
       { name: 'tools:ptc-only', order: ctx.systemPrompt.getSectionOrder('PTC_ONLY'), text: PTC_ONLY_INSTRUCTION, interpolate: false },
-      { name: 'tools:sdk', order: ctx.systemPrompt.getSectionOrder('TOOLS_SDK'), text: (tools, context) => this.renderSdk(tools, context), interpolate: false },
+      { name: 'tools:sdk', order: ctx.systemPrompt.getSectionOrder('TOOLS_SDK'), text: tools => this.renderSdk(tools), interpolate: false },
     ]
     this.pipeline = new ToolExecutionPipeline(ctx, {
       get: (name, scope, toolSet) => name === RUN_CODE_NAME ? this.requirePtcTransport() : tools.executable(name, scope, toolSet),
@@ -49,11 +41,10 @@ export class PtcExecutor implements ToolExecutor {
     return { schemas: [projectToolSchema(this.requirePtcTransport(), false)], knownNames: [RUN_CODE_NAME] }
   }
 
-  private renderSdk(tools: readonly ToolDefinition[], context: AssembleContext): string {
+  private renderSdk(tools: readonly ToolDefinition[]): string {
     const runtime = requirePtcRuntime(this.ctx)
-    const render = SDK_RENDERERS[runtime.language]
-    return render(tools.map(definition => ({
-      ...this.ctx.tools.modelSchema(projectToolSchema(definition, false), context.agent),
+    return renderToolsSdk(tools.map(definition => ({
+      ...projectToolSchema(definition, false),
       output: definition.output.schema,
     })), runtime.programFormat)
   }
@@ -95,10 +86,10 @@ export class PtcExecutor implements ToolExecutor {
 
 export { Config } from './config.ts'
 export { CodeRunFailedError, CodeResetFailedError } from './errors.ts'
+export type { CodeRunErrorCode } from './errors.ts'
 export type { PtcDispatchLog } from './runtime-types.ts'
 export type { PtcDispatchStartEventData, PtcDispatchEventData } from './types.ts'
 export { jsonSchemaToTs, renderToolsSdk, type ToolSdkSchema } from './ts-types.ts'
-export { jsonSchemaToPy, renderToolsSdkPy } from './py-types.ts'
 
 /** Cordis plugin name. */
 export const name = 'ptc-tool-executor'
@@ -107,6 +98,7 @@ export const inject = ['tools', 'systemPrompt', 'ptcRuntime']
 
 /**
  * Select PTC execution in the mounting scope.
+ * Schema projection and execution reject unsupported runtime languages.
  * @param ctx - context owning this executor's selection and lifetime.
  * @param config - timeout-based subcall allowance and concurrency limits.
  */
