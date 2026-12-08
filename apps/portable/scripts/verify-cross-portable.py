@@ -40,6 +40,17 @@ def verify(tree: pathlib.Path, archive: pathlib.Path) -> None:
                  'App/resources/app.asar.unpacked/dsh/node_modules/@koromix/koffi-win32-x64/win32_x64/koffi.node']:
         if pe_machine(expected_files[name]) != 0x8664:
             raise ValueError(f'not Windows x64 PE: {name}')
+    for addon in ('shared-texture-hop', 'shared-texture-ingress', 'frame-forwarding'):
+        name = f'App/resources/app.asar.unpacked/lib/native/win32-x64/{addon}.node'
+        if name not in expected_files or pe_machine(expected_files[name]) != 0x8664:
+            raise ValueError(f'missing or non-x64 shared texture addon: {name}')
+    frame_record = 'App/resources/app.asar.unpacked/lib/native/win32-x64/frame-forwarding.json'
+    if frame_record not in expected_files:
+        raise ValueError('missing frame-forwarding build record')
+    record = json.loads(expected_files[frame_record].read_text())
+    frame = expected_files['App/resources/app.asar.unpacked/lib/native/win32-x64/frame-forwarding.node']
+    if record.get('platform') != 'win32-x64' or record.get('sha256') != hashlib.sha256(frame.read_bytes()).hexdigest():
+        raise ValueError('frame-forwarding build record mismatch')
     layout = json.loads(expected_files['AppData/layout.json'].read_text())
     if layout.get('root') != '.' or layout.get('appData') != 'AppData':
         raise ValueError('non-relocatable AppData layout')
