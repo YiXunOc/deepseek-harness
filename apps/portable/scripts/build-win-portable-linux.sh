@@ -60,6 +60,7 @@ s=s.replace(needle,'\nnodeLinker: hoisted\nsupportedArchitectures:\n  os:\n    -
 p.write_text(s)
 PY
 step install corepack pnpm install --no-frozen-lockfile
+step cua_windows_native corepack pnpm --dir packages/computer-use/cua-windows run build:native:x64
 step build corepack pnpm run build:official
 packed="$wt/apps/desktop/.desktop-build/targets/win-x64/packed"
 mkdir -p "$packed/dsh" "$packed/vendor" "$packed/landlock"
