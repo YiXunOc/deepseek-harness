@@ -77,6 +77,9 @@ import { DesktopQuitConfirmation } from './quit-confirmation.ts'
 import { hasLinuxTrayHost, hasLinuxTrayItem } from './linux-tray.ts'
 import { DesktopTray } from './tray.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
+import { configureWindowsGpuPolicy } from './gpu-policy.ts'
+
+configureWindowsGpuPolicy(app.commandLine, process.platform)
 
 let appImageWork = Promise.resolve()
 let canMoveImage = (): boolean => true
