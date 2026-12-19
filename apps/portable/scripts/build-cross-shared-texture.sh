@@ -17,7 +17,7 @@ trap 'rm -rf -- "$scratch"' EXIT
 x86_64-w64-mingw32-dlltool --input-def "$headers/def/node_api.def" --dllname node.exe --output-lib "$scratch/libnode.a"
 common=(-std=c++17 -O2 -static-libgcc -static-libstdc++ -DNAPI_VERSION=8 -I "$headers/include" -shared)
 native="$repo/apps/desktop/native/shared-texture"
-receiver="$repo/packages/experimental/frame-forwarding/native"
+receiver="$repo/packages/shared-texture/frame-forwarding/native"
 x86_64-w64-mingw32-g++ "${common[@]}" -DNODE_GYP_MODULE_NAME=dsh_shared_texture_hop \
   -o "$output/shared-texture-hop.node" "$native/hop.cc" "$native/hop-win32.cc" "$scratch/libnode.a"
 x86_64-w64-mingw32-g++ "${common[@]}" -DNODE_GYP_MODULE_NAME=dsh_shared_texture_ingress \
