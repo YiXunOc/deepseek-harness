@@ -36,8 +36,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR cmdline, int s
       !bind_path(L"TMPDIR", root, L"AppData\\temp") ||
       !bind_path(L"PNPM_HOME", root, L"AppData\\pnpm-home") ||
       !bind_path(L"npm_config_cache", root, L"AppData\\npm-cache") ||
-      !bind_path(L"npm_config_store_dir", root, L"AppData\\pnpm-store") ||
-      !SetEnvironmentVariableW(L"DSH_DISABLE_SHARED_TEXTURE", L"1")) return fail(L"Cannot set Portable paths.");
+      !bind_path(L"npm_config_store_dir", root, L"AppData\\pnpm-store")) return fail(L"Cannot set Portable paths.");
   size_t size = wcslen(root) + wcslen(L"\\App\\DeepSeek Harness.exe") + 1;
   wchar_t *exe = (wchar_t *)calloc(size, sizeof(wchar_t));
   if (!exe) return fail(L"Out of memory.");
